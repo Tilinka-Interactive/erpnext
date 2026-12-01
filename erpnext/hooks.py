@@ -143,8 +143,12 @@ demo_master_doctypes = [
 jinja = {
 	"methods": [
 		"erpnext.stock.serial_batch_bundle.get_serial_or_batch_nos",
+		"erpnext.regional.bolivia.utils.monto_literal_bob",
 	],
 }
+
+# Localización Bolivia (Tilinka): campos fiscales tras cada migrate
+after_migrate = ["erpnext.regional.bolivia.setup.after_migrate"]
 
 # website
 webform_list_context = "erpnext.controllers.website_list_for_contact.get_webform_list_context"
@@ -444,6 +448,9 @@ doc_events = {
 		"on_update": "erpnext.crm.utils.disable_opportunity_creation_on_contact_us_disabled",
 	},
 	"Sales Invoice": {
+		"validate": [
+			"erpnext.regional.bolivia.utils.validate_sales_invoice",
+		],
 		"on_submit": [
 			"erpnext.regional.italy.utils.sales_invoice_on_submit",
 		],
@@ -456,6 +463,12 @@ doc_events = {
 		"validate": [
 			"erpnext.regional.united_arab_emirates.utils.update_grand_total_for_rcm",
 			"erpnext.regional.united_arab_emirates.utils.validate_returns",
+			"erpnext.regional.bolivia.utils.validate_purchase_invoice",
+		],
+	},
+	"Journal Entry": {
+		"validate": [
+			"erpnext.regional.bolivia.utils.validate_journal_entry",
 		],
 	},
 	"Payment Entry": {

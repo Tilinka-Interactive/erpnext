@@ -296,3 +296,48 @@ def importar(company: str, file_url: str | None = None, rows: list | str | None 
 				res.update(estado="error", mensaje=str(e)[:300])
 		resultado.append(res)
 	return resultado
+
+
+# ---------------------------------------------------------------- chatbot
+
+
+def leer_qr_factura(texto: str):
+	"""Extrae los datos de la factura del QR del proveedor. VALIDAR con facturas reales.
+
+	- Facturación en línea (SIAT): URL «…/consulta/QR?nit=…&cuf=…&numero=…&t=…»
+	- Facturas antiguas con código de control: «NIT|Nº factura|Nº autorización|dd/mm/aaaa|total|base CF|código control|…»
+	"""
+	from urllib.parse import parse_qs, urlparse
+
+	texto = (texto or "").strip()
+	if texto.lower().startswith("http"):
+		q = {k.lower(): v[0] for k, v in parse_qs(urlparse(texto).query).items()}
+		return frappe._dict(nit=q.get("nit"), codigo_autorizacion=q.get("cuf"), numero_factura=q.get("numero"), codigo_control="0")
+	partes = texto.split("|")
+	if len(partes) >= 7:
+		return frappe._dict(
+			nit=partes[0],
+			numero_factura=partes[1],
+			codigo_autorizacion=partes[2],
+			fecha=partes[3],
+			monto=partes[4],
+			codigo_control=partes[6],
+		)
+	frappe.throw(_("No se reconoce el contenido del QR."))
+
+
+@frappe.whitelist()
+def registrar(company: str, datos: dict | str, qr: str | None = None, crear_proveedores: int = 1):
+	"""Registra UN gasto en BORRADOR (para el chatbot).
+
+	datos: mismas claves que las columnas del importador (fecha, proveedor, monto, con_factura, item_gasto,
+	unidad_negocio, …). Si viene `qr`, completa NIT, número, código de autorización y control desde el QR.
+	Devuelve {"estado": "creado"|"error"|"duplicado", "documento"?, "mensaje"?}.
+	"""
+	datos = frappe.parse_json(datos) if isinstance(datos, str) else dict(datos)
+	if qr:
+		for k, v in leer_qr_factura(qr).items():
+			if v and not datos.get(k):
+				datos[k] = v
+		datos.setdefault("con_factura", "SI")
+	return importar(company, rows=[datos], dry_run=0, crear_proveedores=crear_proveedores)[0]

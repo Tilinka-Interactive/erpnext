@@ -57,3 +57,20 @@ CUENTA_IT_POR_PAGAR = "IT por Pagar"
 PLANTILLA_VENTA = "IVA Ventas 13%"
 PLANTILLA_COMPRA = "IVA Compras 13% (crédito fiscal)"
 PRINT_FORMAT_FACTURA = "Factura Bolivia"
+
+# Retenciones a compras SIN factura (IUE + IT). Se crean DESACTIVADAS: activarlas solo cuando se usen.
+# Si la empresa asume el impuesto (grossing-up), el importe bruto = neto pagado / (1 - tasa total).
+CUENTA_RET_IUE = "Retenciones IUE por Pagar"
+CUENTA_RET_IT = "Retenciones IT por Pagar"
+RETENCIONES = [
+	# (título plantilla, tasa IUE, tasa IT)  VALIDAR
+	("Retención servicios (IUE 12,5% + IT 3%)", 12.5, 3.0),
+	("Retención bienes (IUE 5% + IT 3%)", 5.0, 3.0),
+]
+
+# Tipo de contrato del personal (para no mezclar planilla con servicios sin beneficios). VALIDAR
+TIPOS_CONTRATO = [
+	"Dependiente con beneficios de ley (planilla)",
+	"Servicios / consultoría sin beneficios de ley",
+]
+GRUPO_PROVEEDOR_SERVICIOS = "Servicios personales (sin beneficios)"

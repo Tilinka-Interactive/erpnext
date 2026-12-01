@@ -15,6 +15,10 @@ sincronizar con el ERPNext oficial genere el mínimo de conflictos.
 | Checklist de cierre de mes, asiento de IT en borrador repartido por unidad, bloqueo del mes | `report/cierre_mensual_bolivia`, `bolivia/cierre.py` |
 | Formato de impresión «Factura Bolivia» (no fiscal) con monto en letras | `print_format/factura_bolivia` |
 | Importador de gastos desde Excel/CSV (con factura → compra; sin factura → asiento), siempre en borrador | `bolivia/importar_gastos.py` |
+| UFV diaria del BCB (DocType «UFV Valor», tarea diaria, descarga por rango) | `bolivia/ufv.py`, `doctype/ufv_valor` |
+| Hoja anual de actualización de activos con UFV y depreciación | `report/actualizacion_activos_ufv` |
+| Retenciones IUE + IT (plantillas desactivadas por defecto) y tipo de contrato en Empleado | `bolivia/setup.py` |
+| API para el chatbot: registrar un gasto en borrador y leer el QR de la factura | `bolivia/importar_gastos.py` (`registrar`, `leer_qr_factura`) |
 | Escenario de prueba end-to-end (deshace todo al final) | `bolivia/escenario_prueba.py` |
 
 ## Puesta en marcha en un sitio
@@ -22,6 +26,7 @@ sincronizar con el ERPNext oficial genere el mínimo de conflictos.
 ```bash
 bench --site <sitio> migrate        # crea los campos (after_migrate) y los reportes/formatos
 bench --site <sitio> execute erpnext.regional.bolivia.setup.configurar_empresa --kwargs "{'company': 'Tilinka'}"
+bench --site <sitio> execute erpnext.regional.bolivia.ufv.descargar --kwargs "{'desde': '2020-01-01'}"   # una vez
 bench --site <sitio> execute erpnext.regional.bolivia.escenario_prueba.run --kwargs "{'company': 'Tilinka'}"
 ```
 

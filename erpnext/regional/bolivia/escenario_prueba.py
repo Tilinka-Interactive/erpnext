@@ -278,6 +278,67 @@ def _run(company):
 	# 11. inventario: compra con stock -> venta con stock -> costo de venta
 	_inventario(company, comp, bogs)
 
+	# 12. retenciones (plantillas desactivadas por defecto)
+	_retenciones(company, comp, ovum)
+
+	# 13. UFV y actualización de activos
+	_ufv()
+
+	# 14. chatbot: QR + registro de un gasto
+	from erpnext.regional.bolivia.importar_gastos import leer_qr_factura, registrar
+
+	q = leer_qr_factura("https://siat.impuestos.gob.bo/consulta/QR?nit=7654321&cuf=ABCDEF123&numero=77&t=2")
+	check("QR SIAT: NIT, CUF y número", (q.nit, q.codigo_autorizacion, q.numero_factura) == ("7654321", "ABCDEF123", "77"), q)
+	q2 = leer_qr_factura("7654321|1500|29040011007|01/12/2026|116.00|116.00|7B-F3-48-A8|1020304050|0|0|0|0")
+	check("QR antiguo: código de control y monto", q2.codigo_control == "7B-F3-48-A8" and q2.monto == "116.00", q2)
+	r = registrar(
+		company,
+		{"fecha": nowdate(), "proveedor": "BO TEST PROVEEDOR", "monto": 116, "item_gasto": "GASTO-TELECOM", "unidad_negocio": "ERP"},
+		qr="https://siat.impuestos.gob.bo/consulta/QR?nit=7654321&cuf=CUFCHATBOT&numero=78&t=2",
+	)
+	ok = r.get("estado") == "creado" and frappe.db.get_value("Purchase Invoice", r.get("documento"), ["bo_codigo_autorizacion", "bill_no", "docstatus"]) == ("CUFCHATBOT", "78", 0)
+	check("chatbot: gasto con QR queda en borrador con CUF y número", ok, r)
+
+	# 15. contratos
+	check("empleado: campo tipo de contrato", frappe.get_meta("Employee").has_field("bo_tipo_contrato"))
+
+
+def _retenciones(company, comp, cc):
+	titulo = C.RETENCIONES[0][0]
+	plantilla = frappe.db.get_value("Purchase Taxes and Charges Template", {"company": company, "title": titulo})
+	check("retenciones: plantilla creada y desactivada", plantilla and frappe.db.get_value("Purchase Taxes and Charges Template", plantilla, "disabled") == 1, plantilla)
+	if not plantilla:
+		return
+	frappe.db.set_value("Purchase Taxes and Charges Template", plantilla, "disabled", 0)
+	pi = frappe.new_doc("Purchase Invoice")
+	pi.update({"company": company, "supplier": _proveedor(), "posting_date": nowdate(), "bo_con_factura": 0, "taxes_and_charges": plantilla})
+	pi.append("items", {"item_code": "GASTO-SERV-TERCEROS", "qty": 1, "rate": 1000, "cost_center": cc})
+	TaxService(pi).append_taxes_from_master()
+	pi.insert(ignore_permissions=True)
+	pi.submit()
+	check("retención servicios 1000: se paga 845 (IUE 125 + IT 30)", flt(pi.grand_total, 2) == 845, pi.grand_total)
+	frappe.db.set_value("Purchase Taxes and Charges Template", plantilla, "disabled", 1)
+
+
+def _ufv():
+	from erpnext.regional.bolivia.ufv import factor, get_ufv
+	from erpnext.regional.report.actualizacion_activos_ufv.actualizacion_activos_ufv import calcular
+
+	check("UFV 01/12/2026 = 3,38493 (BCB)", flt(get_ufv("2026-12-01"), 5) == 3.38493, get_ufv("2026-12-01"))
+	debe_fallar("UFV de fecha no publicada avisa", lambda: get_ufv("2027-06-30"), "todavía no publicó")
+	activo = frappe._dict(
+		name="X", asset_name="Laptop", asset_category=None, purchase_date=getdate("2025-03-01"), available_for_use_date=None,
+		net_purchase_amount=10000, opening_accumulated_depreciation=0, vida_util=4,
+	)
+	f = calcular(activo, getdate("2026-11-30"))
+	esperado = flt(10000 * factor("2025-03-01", "2026-11-30"), 2)
+	check("activo: valor actualizado = costo × UFV cierre / UFV compra", abs(flt(f["valor_actualizado"]) - esperado) <= 0.05, f"{f['valor_actualizado']} vs {esperado}")
+	check(
+		"activo: neto = valor actualizado - dep. acumulada, y la gestión deprecia 1/4",
+		abs(f["valor_neto"] - (f["valor_actualizado"] - f["dep_acum_cierre"])) <= 0.01 and abs(f["depreciacion_gestion"] - f["valor_actualizado"] / 4) <= 0.05,
+		f,
+	)
+
 
 def _inventario(company, comp, cc):
 	code = "BO-TEST-STOCK"

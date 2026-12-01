@@ -69,6 +69,17 @@ def get_custom_fields():
 				description="Si se deja vacío se usa el nombre del cliente. El número va en «Tax ID» (NIT/CI).",
 			),
 		],
+		"Employee": [
+			_f(
+				"bo_tipo_contrato",
+				"Tipo de contrato (Bolivia)",
+				"Select",
+				options="\n".join(C.TIPOS_CONTRATO),
+				default=C.TIPOS_CONTRATO[0],
+				insert_after="date_of_joining",
+				description="Los contratos sin beneficios de ley no entran en planilla; se pagan como servicios (factura o retención).",
+			),
+		],
 		"Item": [
 			_f("bo_section", "Códigos SIN (Bolivia)", "Section Break", insert_after="description", collapsible=1),
 			_f("bo_codigo_actividad", "Código de actividad económica", insert_after="bo_section"),
@@ -214,7 +225,14 @@ def configurar_empresa(company: str, unidades: list | str | None = None, crear_i
 	if int(crear_items_gasto):
 		resumen["items_gasto"] = _configurar_items_gasto(company)
 
-	# 5) formatos
+	# 5) retenciones (desactivadas) y grupo de proveedores de servicios personales
+	resumen["retenciones"] = _configurar_retenciones(comp)
+	if not frappe.db.exists("Supplier Group", C.GRUPO_PROVEEDOR_SERVICIOS):
+		frappe.get_doc(
+			{"doctype": "Supplier Group", "supplier_group_name": C.GRUPO_PROVEEDOR_SERVICIOS, "parent_supplier_group": "All Supplier Groups"}
+		).insert(ignore_permissions=True)
+
+	# 6) formatos
 	resumen["formatos"] = _configurar_formatos()
 
 	frappe.clear_cache()
@@ -273,6 +291,58 @@ def _configurar_plantillas(comp):
 	for r in rows:
 		frappe.db.set_value("Item Tax Template Detail", r.name, "tax_rate", C.IVA_RATE_INCLUIDO)
 	out["Item Tax Template corregidas"] = sorted({r.parent for r in rows})
+	return out
+
+
+def _cuenta_hermana(comp, nombre, referencia):
+	"""Crea (si falta) una cuenta de pasivo junto a la cuenta de referencia."""
+	existente = _account(comp.name, nombre)
+	if existente:
+		return existente
+	ref = referencia and frappe.db.get_value("Account", referencia, ["parent_account", "root_type"], as_dict=True)
+	if not ref:
+		return None
+	acc = frappe.get_doc(
+		{
+			"doctype": "Account",
+			"account_name": nombre,
+			"parent_account": ref.parent_account,
+			"company": comp.name,
+			"is_group": 0,
+			"root_type": ref.root_type,
+			"account_type": "Tax",
+		}
+	).insert(ignore_permissions=True)
+	return acc.name
+
+
+def _configurar_retenciones(comp):
+	iue = _cuenta_hermana(comp, C.CUENTA_RET_IUE, _account(comp.name, "IUE por Pagar"))
+	it = _cuenta_hermana(comp, C.CUENTA_RET_IT, comp.bo_cuenta_it_por_pagar)
+	if not (iue and it):
+		return {"error": "No se encontraron las cuentas IUE/IT por pagar para crear las de retenciones"}
+	out = {"cuentas": [iue, it], "plantillas": []}
+	for title, tasa_iue, tasa_it in C.RETENCIONES:
+		name = frappe.db.get_value("Purchase Taxes and Charges Template", {"title": title, "company": comp.name})
+		if name:
+			out["plantillas"].append(name)
+			continue
+		doc = frappe.new_doc("Purchase Taxes and Charges Template")
+		doc.update({"title": title, "company": comp.name, "disabled": 1, "is_default": 0})
+		for account, rate, desc in ((iue, tasa_iue, "Retención IUE"), (it, tasa_it, "Retención IT")):
+			doc.append(
+				"taxes",
+				{
+					"charge_type": "On Net Total",
+					"account_head": account,
+					"rate": rate,
+					"description": f"{desc} {rate:g}%",
+					"category": "Total",
+					"add_deduct_tax": "Deduct",
+				},
+			)
+		doc.save(ignore_permissions=True)
+		out["plantillas"].append(doc.name)
 	return out
 
 

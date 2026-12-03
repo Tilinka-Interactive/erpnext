@@ -61,9 +61,55 @@ def _warn(msg):
 	frappe.msgprint(msg, title=_("Revisión fiscal Bolivia"), indicator="orange")
 
 
+def aplicar_iva_automatico(doc, method=None):
+	"""before_validate de facturas de compra y venta.
+
+	Si la factura llega sin filas de impuesto (por ejemplo, creada por el chatbot a través de la API),
+	aplica la plantilla de IVA 13 % de la empresa. Por la API, ERPNext no llena las filas a partir de
+	`taxes_and_charges`, así que también se completan cuando solo viene el nombre de la plantilla.
+	"""
+	if not is_bolivia(doc.company) or doc.get("taxes") or cint(doc.get("is_return")) or doc.docstatus != 0:
+		return
+	if doc.doctype == "Purchase Invoice":
+		if not cint(doc.get("bo_con_factura")):
+			return
+		plantilla_doctype = "Purchase Taxes and Charges Template"
+	else:
+		if cint(doc.get("bo_sin_iva")):
+			return
+		plantilla_doctype = "Sales Taxes and Charges Template"
+
+	if not doc.get("taxes_and_charges"):
+		doc.taxes_and_charges = frappe.db.get_value(
+			plantilla_doctype, {"company": doc.company, "is_default": 1, "disabled": 0}, "name"
+		)
+	if doc.get("taxes_and_charges"):
+		from erpnext.accounts.services.taxes import TaxService
+
+		TaxService(doc).append_taxes_from_master()
+
+
+def validate_factura_duplicada(doc):
+	"""Una factura de venta con el mismo Nº (SIN) no puede registrarse dos veces en la empresa."""
+	numero = (doc.get("bo_numero_factura") or "").strip()
+	if not numero or cint(doc.get("is_return")):
+		return
+	otra = frappe.db.get_value(
+		"Sales Invoice",
+		{"company": doc.company, "bo_numero_factura": numero, "docstatus": ("<", 2), "is_return": 0, "name": ("!=", doc.name)},
+		"name",
+	)
+	if otra:
+		frappe.throw(
+			_("La factura de venta Nº {0} ya está registrada en {1}.").format(numero, frappe.bold(otra)),
+			title=_("Factura duplicada"),
+		)
+
+
 def validate_sales_invoice(doc, method=None):
 	if not is_bolivia(doc.company):
 		return
+	validate_factura_duplicada(doc)
 	validate_unidad_negocio(doc)
 
 	cuenta = company_setting(doc.company, "bo_cuenta_iva_debito")

@@ -448,6 +448,7 @@ doc_events = {
 		"on_update": "erpnext.crm.utils.disable_opportunity_creation_on_contact_us_disabled",
 	},
 	"Sales Invoice": {
+		"before_validate": "erpnext.regional.bolivia.utils.aplicar_iva_automatico",
 		"validate": [
 			"erpnext.regional.bolivia.utils.validate_sales_invoice",
 		],
@@ -460,6 +461,7 @@ doc_events = {
 		"on_trash": "erpnext.regional.check_deletion_permission",
 	},
 	"Purchase Invoice": {
+		"before_validate": "erpnext.regional.bolivia.utils.aplicar_iva_automatico",
 		"validate": [
 			"erpnext.regional.united_arab_emirates.utils.update_grand_total_for_rcm",
 			"erpnext.regional.united_arab_emirates.utils.validate_returns",

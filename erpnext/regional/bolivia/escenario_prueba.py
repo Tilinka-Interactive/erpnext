@@ -31,6 +31,14 @@ def debe_fallar(nombre, fn, contiene=""):
 	check(nombre, False, "no lanzó error")
 
 
+def seccion(nombre, fn, *args):
+	"""Corre una sección; si lanza un error lo registra como falla y sigue con las demás."""
+	try:
+		with_savepoint(lambda: fn(*args))
+	except Exception as e:
+		check(f"{nombre}: sección completa", False, f"{type(e).__name__}: {e}")
+
+
 def with_savepoint(fn):
 	frappe.db.savepoint("bo_test")
 	try:
@@ -276,13 +284,13 @@ def _run(company):
 	check("importador detecta factura duplicada", dup[0]["estado"] == "duplicado", dup)
 
 	# 11. inventario: compra con stock -> venta con stock -> costo de venta
-	_inventario(company, comp, bogs)
+	seccion("inventario", _inventario, company, comp, bogs)
 
 	# 12. retenciones (plantillas desactivadas por defecto)
-	_retenciones(company, comp, ovum)
+	seccion("retenciones", _retenciones, company, comp, ovum)
 
 	# 13. UFV y actualización de activos
-	_ufv()
+	seccion("UFV", _ufv)
 
 	# 14. chatbot: QR + registro de un gasto
 	from erpnext.regional.bolivia.importar_gastos import leer_qr_factura, registrar
@@ -299,8 +307,56 @@ def _run(company):
 	ok = r.get("estado") == "creado" and frappe.db.get_value("Purchase Invoice", r.get("documento"), ["bo_codigo_autorizacion", "bill_no", "docstatus"]) == ("CUFCHATBOT", "78", 0)
 	check("chatbot: gasto con QR queda en borrador con CUF y número", ok, r)
 
-	# 15. contratos
+	# 15. chatbot por la API: facturas creadas sin filas de impuesto
+	seccion("chatbot API", _chatbot_api, company, bogs)
+
+	# 16. contratos
 	check("empleado: campo tipo de contrato", frappe.get_meta("Employee").has_field("bo_tipo_contrato"))
+
+
+def _insertar_como_api(datos):
+	"""Igual que POST /api/resource: frappe.get_doc(dict).insert(), sin TaxService."""
+	return frappe.get_doc(datos).insert(ignore_permissions=True)
+
+
+def _iva(doc, cuenta):
+	return sum(flt(t.base_tax_amount_after_discount_amount) for t in doc.taxes if t.account_head == cuenta)
+
+
+def _chatbot_api(company, cc):
+	comp = frappe.get_cached_doc("Company", company)
+	base_pi = {
+		"doctype": "Purchase Invoice",
+		"company": company,
+		"supplier": _proveedor(),
+		"posting_date": nowdate(),
+		"bill_date": nowdate(),
+		"items": [{"item_code": "GASTO-TELECOM", "qty": 1, "rate": 116, "cost_center": cc}],
+	}
+	plantilla = frappe.db.get_value("Purchase Taxes and Charges Template", {"company": company, "title": C.PLANTILLA_COMPRA})
+	pi = _insertar_como_api({**base_pi, "bill_no": "API-1", "taxes_and_charges": plantilla})
+	check("API compra con plantilla: crédito fiscal 15,08 de 116", flt(_iva(pi, comp.bo_cuenta_iva_credito), 2) == 15.08, pi.taxes)
+	check("API compra con plantilla: total 116", flt(pi.grand_total, 2) == 116, pi.grand_total)
+
+	pi = _insertar_como_api({**base_pi, "bill_no": "API-2"})
+	check("API compra sin plantilla: aplica IVA por defecto", flt(_iva(pi, comp.bo_cuenta_iva_credito), 2) == 15.08, pi.taxes_and_charges)
+
+	pi = _insertar_como_api({**base_pi, "bill_no": "API-3", "bo_con_factura": 0})
+	check("API compra sin factura: sin IVA", not pi.taxes and flt(pi.grand_total) == 116, pi.taxes)
+
+	base_si = {
+		"doctype": "Sales Invoice",
+		"company": company,
+		"customer": _cliente(),
+		"posting_date": nowdate(),
+		"due_date": nowdate(),
+		"items": [{"item_code": _servicio(company), "qty": 1, "rate": 1000, "cost_center": cc}],
+	}
+	si = _insertar_como_api({**base_si, "bo_numero_factura": "API-900"})
+	check("API venta sin plantilla: IVA 130 de 1000", flt(_iva(si, comp.bo_cuenta_iva_debito), 2) == 130 and flt(si.grand_total, 2) == 1000, si.taxes)
+	debe_fallar("API venta con Nº de factura repetido bloqueada", lambda: _insertar_como_api({**base_si, "bo_numero_factura": "API-900"}), "ya está registrada")
+	si = _insertar_como_api({**base_si, "bo_sin_iva": 1})
+	check("API venta exenta: sin IVA", not si.taxes, si.taxes)
 
 
 def _retenciones(company, comp, cc):
